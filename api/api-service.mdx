@@ -1,0 +1,166 @@
+---
+title: "ApiService: Apklis HTTP client reference"
+description: "Internal HTTP client for ApklisLicenseValidator. Documents payLicenseWithTF and verifyCurrentLicense API calls, endpoints, headers, and ApiResult responses."
+---
+
+`ApiService` wraps OkHttp to communicate with the Apklis API at `https://api.apklis.cu`. It is used internally by `ApklisLicenseValidator` — you do not call it directly. Every method is a `suspend` function that dispatches work on `Dispatchers.IO`, so the calling coroutine is never blocked. All HTTP responses are wrapped in [ApiResult](/api/data-models#apiresult) before being returned.
+
+## Configuration
+
+`ApiService` builds a single `OkHttpClient` instance with the following timeouts:
+
+| Setting | Value |
+|---|---|
+| Connect timeout | 30 seconds |
+| Read timeout | 30 seconds |
+| Write timeout | 30 seconds |
+
+```kotlin ApiService.kt
+private val client = OkHttpClient.Builder()
+    .connectTimeout(TIMEOUT, TimeUnit.SECONDS)
+    .readTimeout(TIMEOUT, TimeUnit.SECONDS)
+    .writeTimeout(TIMEOUT, TimeUnit.SECONDS)
+    .addInterceptor(LoggingInterceptor())
+    .build()
+```
+
+The base URL is `https://api.apklis.cu`. All license endpoints are under the `/license/v1/license` path.
+
+---
+
+## `payLicenseWithTF`
+
+Posts a Transfermóvil payment request for the given license UUID. On success, the response is parsed first as a `VerifyLicenseResponse` (direct license); if that parse fails or the result contains no license data, it falls back to `QrCode`. The result is wrapped in `PaymentResponse` accordingly.
+
+```kotlin
+suspend fun payLicenseWithTF(
+    request: PaymentRequest,
+    licenseUUID: String,
+    accessToken: String,
+    deviceLanguage: String
+): ApiResult<PaymentResponse>
+```
+
+### Endpoint
+
+```
+POST https://api.apklis.cu/license/v1/license/{licenseUUID}/pay-with-transfermovil/
+```
+
+### Request headers
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer {accessToken}` |
+| `Accept-Language` | `{deviceLanguage}` |
+| `Content-Type` | `application/json` |
+
+### Parameters
+
+<ParamField path="request" type="PaymentRequest" required>
+  The payment request body. Serialized to JSON and sent as the POST body. Contains the `device` identifier.
+</ParamField>
+
+<ParamField path="licenseUUID" type="String" required>
+  The UUID of the license to purchase. Substituted directly into the endpoint URL path.
+</ParamField>
+
+<ParamField path="accessToken" type="String" required>
+  The Apklis account access token. Sent as a Bearer token in the `Authorization` header.
+</ParamField>
+
+<ParamField path="deviceLanguage" type="String" required>
+  The device locale string (for example, `"es"`). Sent as the `Accept-Language` header.
+</ParamField>
+
+### Response parsing
+
+The library tries to parse the response body as `VerifyLicenseResponse` first. If the parsed object contains a non-null `license` or `expireIn` field, it returns `PaymentResponse.DirectLicense`. Otherwise it parses the body as `QrCode` and returns `PaymentResponse.Qr`.
+
+```kotlin ApiService.kt
+try {
+    val licenseResponse = gson.fromJson(responseBody, VerifyLicenseResponse::class.java)
+    if (licenseResponse?.license != null || licenseResponse?.expireIn != null) {
+        return@withContext ApiResult.Success(PaymentResponse.DirectLicense(licenseResponse), headers)
+    }
+} catch (e: JsonSyntaxException) {
+    // Not a direct license; fall through to QR parse
+}
+val qrCode = gson.fromJson(responseBody, QrCode::class.java)
+return@withContext ApiResult.Success(PaymentResponse.Qr(qrCode), headers)
+```
+
+### Return values
+
+| Result type | Condition |
+|---|---|
+| `ApiResult.Success<PaymentResponse.DirectLicense>` | Response contains a valid `VerifyLicenseResponse` with license data |
+| `ApiResult.Success<PaymentResponse.Qr>` | Response contains a `QrCode` payload |
+| `ApiResult.Error` | HTTP error response or empty body |
+| `ApiResult.Exception` | `IOException` or other thrown exception |
+
+---
+
+## `verifyCurrentLicense`
+
+Posts a license verification request and returns the active license, if any, for the given package and device.
+
+```kotlin
+suspend fun verifyCurrentLicense(
+    request: LicenseRequest,
+    accessToken: String,
+    deviceLanguage: String
+): ApiResult<VerifyLicenseResponse>
+```
+
+### Endpoint
+
+```
+POST https://api.apklis.cu/license/v1/license/verify/
+```
+
+### Request headers
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer {accessToken}` |
+| `Accept-Language` | `{deviceLanguage}` |
+| `Content-Type` | `application/json` |
+
+### Parameters
+
+<ParamField path="request" type="LicenseRequest" required>
+  The verification request body. Contains `package_name` and `device` fields, serialized to JSON.
+</ParamField>
+
+<ParamField path="accessToken" type="String" required>
+  The Apklis account access token. Sent as a Bearer token in the `Authorization` header.
+</ParamField>
+
+<ParamField path="deviceLanguage" type="String" required>
+  The device locale string. Sent as the `Accept-Language` header.
+</ParamField>
+
+### Return values
+
+| Result type | Condition |
+|---|---|
+| `ApiResult.Success<VerifyLicenseResponse>` | HTTP 2xx and parseable response body |
+| `ApiResult.Error` | HTTP error response or empty body |
+| `ApiResult.Exception` | `IOException`, `JsonSyntaxException`, or other thrown exception |
+
+---
+
+## Error handling
+
+Both methods catch `IOException` and all other exceptions and wrap them in `ApiResult.Exception`. Non-2xx HTTP responses return `ApiResult.Error` with the HTTP status code and the raw error body string.
+
+```kotlin ApiService.kt
+} catch (e: IOException) {
+    ApiResult.Exception(e)
+} catch (e: Exception) {
+    ApiResult.Exception(e)
+}
+```
+
+See [ApiResult](/api/data-models#apiresult) for the full sealed class definition.

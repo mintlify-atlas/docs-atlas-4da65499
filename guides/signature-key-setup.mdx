@@ -1,0 +1,92 @@
+---
+title: "Set up your Apklis signature verification key"
+description: "Place the RSA public key provided by Apklis in your app assets to enable cryptographic verification of license API responses in ApklisLicenseValidator."
+---
+
+Every developer (or developer group) on Apklis receives a unique RSA public key. ApklisLicenseValidator uses this key to verify the `signature` HTTP response header returned by the Apklis license API. If the signature check passes, the library knows the response was produced by Apklis and has not been tampered with in transit. Without the key, every API call will fail.
+
+## Key location
+
+Place the key file at the following path inside your app module:
+
+```
+app/src/main/assets/license_private_key.pub
+```
+
+<Info>
+Despite the name containing "private_key", this is a **public key** used for signature *verification*, not encryption or signing. The name is inherited from how Apklis generates and distributes the key pair — keep the filename exactly as shown, since `SignatureVerificationService` looks for it by that specific name.
+</Info>
+
+## Expected format
+
+The file must be a PEM-encoded RSA public key:
+
+```
+-----BEGIN PUBLIC KEY-----
+<base64-encoded key data>
+-----END PUBLIC KEY-----
+```
+
+The key data is standard X.509 DER encoding wrapped in Base64. Do not add extra whitespace, change the header/footer lines, or convert the file to a different encoding — the library strips the PEM headers and decodes the Base64 directly.
+
+## How verification works
+
+`SignatureVerificationService` runs on every API response before the result is delivered to your callback:
+
+<Steps>
+  <Step title="Load the key from assets">
+    The service opens `license_private_key.pub` from your app's `assets/` directory using `context.assets.open(keyFilename)` and reads its bytes.
+  </Step>
+
+  <Step title="Parse the PEM public key">
+    The PEM headers (`-----BEGIN PUBLIC KEY-----` / `-----END PUBLIC KEY-----`) are stripped and the remaining Base64 text is decoded to raw DER bytes. These bytes are used to construct a `PublicKey` via `KeyFactory.getInstance("RSA")`.
+  </Step>
+
+  <Step title="Decode the signature header">
+    The `signature` header value from the API response is Base64-decoded to obtain the raw signature bytes.
+  </Step>
+
+  <Step title="Verify with SHA256withRSA">
+    A `Signature` instance is initialised with `SHA256withRSA`, the response body bytes are fed to `signature.update(data)`, and `signature.verify(signatureBytes)` is called against the decoded header value.
+  </Step>
+
+  <Step title="Proceed or return an error">
+    If verification returns `true`, the library continues processing the response. If it returns `false` — or if any exception is thrown during the process — the library treats the response as invalid and returns an error with the message `"Invalid response signature"` to your `LicenseCallback.onError` handler.
+  </Step>
+</Steps>
+
+<Warning>
+If `license_private_key.pub` is missing from your assets or the signature check fails, **all** API calls will return an error. The library does not fall back to accepting unverified responses. Ensure the key file is present before calling any license method.
+</Warning>
+
+## Add the key to your project
+
+<Steps>
+  <Step title="Obtain the key from Apklis">
+    Contact the Apklis developer portal or your Apklis account representative to receive your `license_private_key.pub` file. Each developer group has a unique key — make sure you have the one that corresponds to your published app.
+  </Step>
+
+  <Step title="Create the assets directory">
+    If an `assets/` directory does not already exist in your app module, create it at:
+
+    ```
+    app/src/main/assets/
+    ```
+
+    In Android Studio you can right-click `app/src/main/` → **New → Directory** and type `assets`.
+  </Step>
+
+  <Step title="Place the key file">
+    Copy the file into the directory so the final path is:
+
+    ```
+    app/src/main/assets/license_private_key.pub
+    ```
+
+    The filename must match exactly — including the `.pub` extension and the underscore separators.
+  </Step>
+
+  <Step title="Rebuild the project">
+    Select **Build → Rebuild Project** in Android Studio (or run `./gradlew assembleDebug` from the command line). Gradle will package the file into the APK's `assets/` directory, making it accessible at runtime via `context.assets`.
+  </Step>
+</Steps>

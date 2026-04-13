@@ -1,0 +1,81 @@
+---
+title: "LicenseError data class reference"
+description: "API reference for the LicenseError data class returned in ApklisLicenseValidator's onError callback. Documents error codes, message, and exception fields."
+---
+
+`LicenseError` is a Kotlin data class passed to [LicenseCallback.onError](/api/license-callback) whenever a license operation cannot complete successfully. It carries a typed string `code` that identifies the failure category, a human-readable `message` suitable for logging, and an optional `exception` that holds the original throwable when the failure was caused by a caught exception.
+
+## Data class definition
+
+```kotlin
+data class LicenseError(
+    val code: String,
+    val message: String,
+    val exception: Exception?
+)
+```
+
+---
+
+## Fields
+
+<ResponseField name="code" type="String" required>
+  A short uppercase string that identifies the category of failure. Use this field in a `when` expression to handle specific error cases. See the error codes table below for all possible values.
+</ResponseField>
+
+<ResponseField name="message" type="String" required>
+  A human-readable description of the error, resolved from Android string resources. Suitable for logging; not intended for display directly to end users without localization.
+</ResponseField>
+
+<ResponseField name="exception" type="Exception?">
+  The exception that caused the failure, if one was thrown. `null` for errors that do not originate from a caught exception — for example, `INVALID_ARGUMENT` and `PURCHASE_FAILED` / `VERIFICATION_FAILED` set `exception` to `null`. Log or inspect this field for stack trace details on `PURCHASE_ERROR` and `VERIFY_ERROR`.
+</ResponseField>
+
+---
+
+## Error codes
+
+| Code | Operation | Meaning |
+|---|---|---|
+| `INVALID_ARGUMENT` | Both | The `licenseUuid` or `packageId` argument was blank. Fired synchronously before any coroutine is launched. |
+| `PURCHASE_ERROR` | `purchaseLicense` | An exception was thrown during the network call. `exception` contains the original throwable. |
+| `PURCHASE_FAILED` | `purchaseLicense` | The network call completed without throwing, but the server returned a null response body. |
+| `VERIFY_ERROR` | `verifyCurrentLicense` | An exception was thrown during the network call. `exception` contains the original throwable. |
+| `VERIFICATION_FAILED` | `verifyCurrentLicense` | The network call completed without throwing, but the server returned a null response body. |
+
+---
+
+## Example
+
+```kotlin MainActivity.kt
+val callback = object : LicenseCallback {
+    override fun onSuccess(response: Map<String, Any>) {
+        // handle success
+    }
+
+    override fun onError(error: LicenseError) {
+        when (error.code) {
+            "INVALID_ARGUMENT" -> {
+                // The UUID or package ID passed to the method was blank.
+                Log.e("License", "Bad argument: ${error.message}")
+            }
+            "PURCHASE_ERROR" -> {
+                // A network exception occurred during purchase.
+                Log.e("License", "Purchase network error", error.exception)
+            }
+            "PURCHASE_FAILED" -> {
+                // Purchase completed but server returned no response.
+                Log.e("License", "Purchase returned null response")
+            }
+            "VERIFY_ERROR" -> {
+                // A network exception occurred during verification.
+                Log.e("License", "Verification network error", error.exception)
+            }
+            "VERIFICATION_FAILED" -> {
+                // Verification completed but server returned no response.
+                Log.e("License", "Verification returned null response")
+            }
+        }
+    }
+}
+```

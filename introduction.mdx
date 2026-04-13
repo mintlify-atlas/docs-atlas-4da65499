@@ -1,0 +1,53 @@
+---
+title: "ApklisLicenseValidator: Android library overview"
+description: "ApklisLicenseValidator is a Kotlin Android library for purchasing and verifying Apklis app licenses. Learn what the library does and how it fits into your app."
+---
+
+Apklis is the official Android app store for Cuba, and it manages app licenses through its own account and payment system. ApklisLicenseValidator is a Kotlin Android library that lets your app check whether a user holds a valid Apklis license and lets them purchase one if they don't. Instead of building the account lookup, API communication, signature verification, and payment UI yourself, you add the library as a dependency and call two methods.
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="Purchase license" icon="credit-card">
+    Trigger the Transfermóvil QR payment flow for a given license UUID. The library manages the dialog, WebSocket payment confirmation, and callback.
+  </Card>
+  <Card title="Verify license" icon="shield-check">
+    Check whether the current device holds a valid paid license for any package ID. Returns a typed callback with the license name, payment status, and Apklis username.
+  </Card>
+  <Card title="Signature verification" icon="lock">
+    Every API response is verified against your developer key using RSA signature checking before the result is delivered to your callback. The key lives in your app's assets folder and never leaves the device.
+  </Card>
+  <Card title="WebSocket real-time updates" icon="bolt">
+    After a purchase is initiated, a foreground WebSocket service subscribes to the license channel and delivers the payment result as soon as it is confirmed, even when the app is in the background.
+  </Card>
+</CardGroup>
+
+## Architecture overview
+
+When your app calls `verifyCurrentLicense` or `purchaseLicense`, the library follows this sequence:
+
+1. **Account lookup** — `ApklisDataGetter` queries the Apklis `ContentProvider` (`cu.uci.android.apklis.ApklisLicenseProvider`) to retrieve the signed-in user's access token, device ID, and username. This requires the Apklis app to be installed and a user to be logged in.
+2. **API call** — `PurchaseAndVerify` sends the request to the Apklis license API over HTTPS using OkHttp, with request/response logging via `LoggingInterceptor`.
+3. **Signature verification** — `SignatureVerificationService` reads your `license_private_key.pub` from the app's assets and verifies the RSA signature on the API response, ensuring the response came from Apklis and has not been tampered with.
+4. **Typed callback** — The result is dispatched on the main thread via `LicenseCallback`, giving you either an `onSuccess(Map<String, Any>)` or `onError(LicenseError)`.
+
+For purchases, a `QRDialogManager` renders the Transfermóvil QR code in a dialog activity, and `WebSocketClient` + `WebSocketService` handle real-time payment confirmation without polling.
+
+## Requirements
+
+| Requirement | Detail |
+|---|---|
+| Android minSdk | 26 (Android 8.0 Oreo) |
+| Language | Kotlin |
+| Apklis app | Must be installed on the device and a user must be signed in |
+| Developer key | `license_private_key.pub` placed in `android/app/src/main/assets/` |
+
+## Distribution
+
+The library is distributed through JitPack under the coordinate:
+
+```
+com.github.z17-cuba:ApklisLicenseValidator
+```
+
+The current release is `v.1.0.3`. See [Installation](/installation) for setup instructions.

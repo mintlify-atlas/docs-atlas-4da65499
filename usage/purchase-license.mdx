@@ -1,0 +1,191 @@
+---
+title: "Purchase an Apklis license with Transfermóvil"
+description: "Use ApklisLicenseValidator to trigger the Transfermóvil QR payment dialog and purchase a license. Covers instance and static patterns with response handling."
+---
+
+Calling `purchaseLicense` initiates a license purchase flow for your app. The library first calls the Apklis API to generate a Transfermóvil QR code, then opens a dialog so the user can scan and complete payment. A WebSocket connection monitors the session for a `payment-license` event, and the result is delivered to your `LicenseCallback` — whether the payment succeeded, the user dismissed the dialog, or an error occurred. Nothing is thrown; every outcome arrives via the callback.
+
+## Usage
+
+<Tabs>
+  <Tab title="Instance-based">
+    Create an `ApklisLicenseValidator` instance and call `purchaseLicense` on it. This is the recommended approach when you want to keep a reference to the validator.
+
+    ```kotlin MainActivity.kt
+    val validator = ApklisLicenseValidator()
+
+    validator.purchaseLicense(context, "your-license-uuid", object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            // License purchased successfully
+            Log.d("License", "Purchase successful: $response")
+
+            // Handle the response data
+            val success = response["success"] as? Boolean ?: false
+            val paid = response["paid"] as? Boolean ?: false
+            val license = response["license"] as? String ?: ""
+            val username = response["username"] as? String ?: ""
+
+            if (success && paid) {
+                // Payment completed successfully
+                Log.d("License", "Payment completed for license: $license")
+                enablePremiumFeatures()
+            } else if (response.containsKey("error")) {
+                // Handle error cases
+                val error = response["error"] as? String ?: "Unknown error"
+                Log.e("License", "Purchase error: $error")
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            // Handle purchase error
+            Log.e("License", "Purchase failed: ${error.message}")
+
+            when (error.code) {
+                "INVALID_ARGUMENT" -> {
+                    // Handle invalid license UUID
+                }
+                "PURCHASE_ERROR" -> {
+                    // Handle purchase failure
+                }
+                "PURCHASE_FAILED" -> {
+                    // Handle no response from server
+                }
+            }
+        }
+    })
+    ```
+  </Tab>
+  <Tab title="Static utility">
+    Use `ApklisLicenseUtils` for a one-liner call without managing an instance.
+
+    ```kotlin MainActivity.kt
+    ApklisLicenseUtils.purchaseLicense(context, "your-license-uuid", object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            // License purchased successfully
+            Log.d("License", "Purchase successful: $response")
+
+            // Process the response
+            val success = response["success"] as? Boolean ?: false
+            val paid = response["paid"] as? Boolean ?: false
+            val license = response["license"] as? String ?: ""
+            val username = response["username"] as? String ?: ""
+
+            if (success && paid) {
+                // Payment completed successfully
+                Log.d("License", "Payment completed for license: $license")
+                enablePremiumFeatures()
+            } else if (response.containsKey("error")) {
+                // Handle error within success response
+                val error = response["error"] as? String ?: "Unknown error"
+                showErrorDialog("Purchase Error", error)
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            // Handle purchase error
+            Log.e("License", "Purchase failed: ${error.message}")
+
+            // Show error message to user
+            showErrorDialog("Purchase Failed", error.message)
+        }
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Parameters
+
+<ParamField path="context" type="Context" required>
+  The Android `Context` used to access account data, display the QR dialog, and read string resources. Pass `this` from an `Activity` or use `applicationContext`.
+</ParamField>
+
+<ParamField path="licenseUuid" type="String" required>
+  The UUID of the license product to purchase. Must not be blank — passing an empty or whitespace-only string immediately fires `onError` with code `INVALID_ARGUMENT`.
+</ParamField>
+
+<ParamField path="callback" type="LicenseCallback" required>
+  The callback interface that receives the result. `onSuccess` is called with the response map when the API returns a result (including user-dismissal); `onError` is called if an exception occurs or the API returns no response at all.
+</ParamField>
+
+## Response format
+
+`onSuccess` receives a `Map<String, Any>`. The map shape depends on the outcome:
+
+### Payment completed
+
+<ResponseField name="success" type="Boolean" required>
+  `true` when the payment was processed successfully.
+</ResponseField>
+
+<ResponseField name="paid" type="Boolean" required>
+  `true` when the license has been paid.
+</ResponseField>
+
+<ResponseField name="license" type="String" required>
+  The name of the purchased license.
+</ResponseField>
+
+<ResponseField name="username" type="String" required>
+  The Apklis account username that completed the purchase.
+</ResponseField>
+
+### Dialog closed by user
+
+<ResponseField name="success" type="Boolean" required>
+  `false` — the user dismissed the payment dialog without paying.
+</ResponseField>
+
+<ResponseField name="paid" type="Boolean" required>
+  `false`.
+</ResponseField>
+
+<ResponseField name="error" type="String" required>
+  `"Dialog closed by user"`.
+</ResponseField>
+
+<ResponseField name="username" type="String" required>
+  The Apklis account username associated with the session.
+</ResponseField>
+
+### Payment error
+
+<ResponseField name="error" type="String" required>
+  A message describing what went wrong during the payment process.
+</ResponseField>
+
+<ResponseField name="paid" type="Boolean" required>
+  `false`.
+</ResponseField>
+
+<ResponseField name="username" type="String" required>
+  The Apklis account username associated with the session.
+</ResponseField>
+
+## Payment flow
+
+Understanding the sequence helps with debugging and UX design:
+
+<Steps>
+  <Step title="API call">
+    The library calls the Apklis API with the device ID and access token retrieved from the Apklis account on the device. The API returns either a QR code payload or a direct license (for accounts that already have a valid payment method on file).
+  </Step>
+  <Step title="Signature verification">
+    The RSA signature in the response `signature` header is verified against the public key stored in `assets/license_private_key.pub`. If verification fails, `onSuccess` is called with an `error` key instead of payment data.
+  </Step>
+  <Step title="WebSocket connection">
+    A WebSocket connection is established to the Apklis payment channel scoped to the device and user. The connection is maintained in the background via `WebSocketService`.
+  </Step>
+  <Step title="QR dialog shown">
+    Once the WebSocket is connected, the Transfermóvil QR dialog is displayed to the user.
+  </Step>
+  <Step title="Payment event received">
+    When Transfermóvil processes the payment, the WebSocket receives a `payment-license` event and the dialog is dismissed. `onSuccess` is called with the completed payment data.
+  </Step>
+  <Step title="Callback fires">
+    Your `LicenseCallback` receives the result — success, user dismissal, or error — on the main thread.
+  </Step>
+</Steps>
+
+<Note>
+  All errors from the purchase flow that involve exceptions or null responses are delivered via `onError`, not via the `error` key in `onSuccess`. See [error handling](/usage/error-handling) for the full list of error codes: `PURCHASE_ERROR`, `PURCHASE_FAILED`, and `INVALID_ARGUMENT`.
+</Note>

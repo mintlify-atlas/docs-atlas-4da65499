@@ -1,0 +1,84 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "ApklisLicenseValidator",
+  "projectDescription": "A Kotlin Android library for purchasing and verifying app licenses through the Apklis platform, featuring cryptographic signature verification and real-time WebSocket payment notifications.",
+  "theme": "luma",
+  "primaryColor": "#9f9f9f",
+  "lightColor": "#343434",
+  "darkColor": "#d1d1d1",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Usage",
+            "pages": [
+              "usage/purchase-license",
+              "usage/verify-license",
+              "usage/error-handling"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/android-manifest",
+              "guides/signature-key-setup",
+              "guides/troubleshooting"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core Classes",
+            "pages": [
+              "api/apklis-license-validator",
+              "api/apklis-license-utils",
+              "api/license-callback",
+              "api/license-error"
+            ]
+          },
+          {
+            "group": "Internals",
+            "pages": [
+              "api/api-service",
+              "api/signature-verification",
+              "api/websocket-client",
+              "api/data-models"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Purchase app licenses via Transfermóvil QR payment flow",
+    "Verify active licenses against the Apklis API",
+    "RSA cryptographic signature verification of API responses",
+    "Real-time WebSocket payment notifications with automatic reconnection",
+    "Instance-based and static utility access patterns",
+    "Structured error handling with typed error codes",
+    "JitPack distribution for easy Gradle integration"
+  ],
+  "publicApiSurface": [
+    "ApklisLicenseValidator.purchaseLicense(context, licenseUuid, callback)",
+    "ApklisLicenseValidator.verifyCurrentLicense(context, packageId, callback)",
+    "ApklisLicenseUtils.purchaseLicense(context, licenseUuid, callback)",
+    "ApklisLicenseUtils.verifyCurrentLicense(context, packageId, callback)",
+    "LicenseCallback.onSuccess(response: Map<String, Any>)",
+    "LicenseCallback.onError(error: LicenseError)",
+    "LicenseError(code: String, message: String, exception: Exception?)",
+    "ApklisDataGetter.isApklisDataAvailable(context)"
+  ]
+}

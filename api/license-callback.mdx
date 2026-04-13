@@ -1,0 +1,95 @@
+---
+title: "LicenseCallback interface reference"
+description: "API reference for the LicenseCallback interface used by ApklisLicenseValidator. Documents the onSuccess and onError callback methods and their response types."
+---
+
+Implement `LicenseCallback` to receive the result of a purchase or verification operation. You pass an implementation to `purchaseLicense` or `verifyCurrentLicense`, and the library invokes exactly one of the two methods — `onSuccess` or `onError` — once the operation completes. Both methods are always called on the Android main thread, so it is safe to update the UI directly inside either implementation.
+
+## Interface definition
+
+```kotlin
+interface LicenseCallback {
+    fun onSuccess(response: Map<String, Any>)
+    fun onError(error: LicenseError)
+}
+```
+
+---
+
+## `onSuccess`
+
+Called when the operation completes and the server returns a non-null response. The `response` map contains the fields described below; always check `paid` first to determine whether a valid license exists.
+
+```kotlin
+fun onSuccess(response: Map<String, Any>)
+```
+
+### Response fields
+
+<ResponseField name="success" type="Boolean" required>
+  `true` if the API request itself succeeded. A `true` value does not necessarily mean the user has a paid license — check `paid` separately.
+</ResponseField>
+
+<ResponseField name="paid" type="Boolean" required>
+  `true` if the user currently holds a valid paid license for this package. Use this field as the primary gate for enabling premium functionality.
+</ResponseField>
+
+<ResponseField name="license" type="String" required>
+  The license identifier string returned by the Apklis platform.
+</ResponseField>
+
+<ResponseField name="username" type="String" required>
+  The Apklis account username associated with the license.
+</ResponseField>
+
+<ResponseField name="error" type="String">
+  A human-readable error description. Present only when the server reports an application-level error within an otherwise successful HTTP response.
+</ResponseField>
+
+<ResponseField name="status_code" type="Int">
+  The HTTP status code from the Apklis API. Present only when the server includes it in the response body.
+</ResponseField>
+
+<Note>
+Always check `paid` to determine whether a valid license exists. A response with `success = true` but `paid = false` means the API call succeeded but the user has not purchased the license.
+</Note>
+
+---
+
+## `onError`
+
+Called when the operation fails due to invalid input, a null server response, or a thrown exception. The `error` parameter is a [LicenseError](/api/license-error) data class containing a typed error code, a human-readable message, and an optional exception.
+
+```kotlin
+fun onError(error: LicenseError)
+```
+
+See [LicenseError](/api/license-error) for the full list of error codes and their meanings.
+
+---
+
+## Example
+
+```kotlin MainActivity.kt
+val callback = object : LicenseCallback {
+    override fun onSuccess(response: Map<String, Any>) {
+        val paid = response["paid"] as? Boolean ?: false
+        val license = response["license"] as? String ?: ""
+        val username = response["username"] as? String ?: ""
+
+        if (paid) {
+            Log.d("License", "Valid license $license for user $username")
+            enablePremiumFeatures()
+        } else {
+            showPurchasePrompt()
+        }
+    }
+
+    override fun onError(error: LicenseError) {
+        Log.e("License", "Operation failed [${error.code}]: ${error.message}")
+        error.exception?.let { Log.e("License", "Caused by", it) }
+    }
+}
+
+ApklisLicenseUtils.verifyCurrentLicense(this, "cu.uci.android.myapp", callback)
+```

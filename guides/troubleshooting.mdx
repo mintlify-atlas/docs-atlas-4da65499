@@ -1,0 +1,132 @@
+---
+title: "Troubleshoot common ApklisLicenseValidator errors"
+description: "Solutions for common issues with ApklisLicenseValidator, including repeated 403 errors, missing account data, signature failures, and Android 16 compatibility."
+---
+
+Most ApklisLicenseValidator issues fall into one of three categories: missing or incorrect manifest configuration, device-specific account sync problems, or a missing/wrong signature key. The sections below cover each known issue with its cause and fix.
+
+<AccordionGroup>
+
+  <Accordion title="Repeated 403 errors with valid credentials">
+    **Symptom:** Every call to `verifyCurrentLicense` or `purchaseLicense` returns a 403 error, even after signing out and back in to Apklis. The Apklis app itself works normally.
+
+    This issue has been reported on Xiaomi Redmi Note 11 running Android 11, but it is not limited to that device. It typically means the Apklis account token is expired or the `ContentProvider` is not visible to your app.
+
+    Work through these steps in order:
+
+    1. Open the Apklis app and sign in if you are not already signed in.
+    2. Perform any action inside Apklis (for example, browse the store) to trigger a token refresh if the current token has expired.
+    3. Sign out of Apklis, then sign back in.
+    4. Leave Apklis running in the background — the `ContentProvider` is served by the Apklis process and requires it to be active.
+    5. Open your phone's **Settings → Accounts & sync** and confirm that the Apklis account entry is present and syncing without errors.
+    6. If the error persists, add the following `<queries>` block to your app's `AndroidManifest.xml` (at the top level inside `<manifest>`):
+
+    ```xml AndroidManifest.xml
+    <queries>
+        <package android:name="cu.uci.android.apklis" />
+    </queries>
+    ```
+
+    Without this declaration on Android 11+, your app cannot see the Apklis package and the `ContentProvider` query returns `null` silently.
+
+    See [Configure AndroidManifest.xml](/guides/android-manifest) for the full manifest setup.
+  </Accordion>
+
+  <Accordion title="403 errors on Android 16 devices">
+    **Symptom:** Same repeated 403 errors as above, but on an Android 16 device. This has been reproduced on a Google Pixel 8 and a Samsung S24.
+
+    The package-name `<queries>` block is insufficient on Android 16. Replace it with an intent-based declaration:
+
+    ```xml AndroidManifest.xml
+    <queries>
+        <intent>
+            <action android:name="android.accounts.AccountAuthenticator" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="apklis" />
+        </intent>
+    </queries>
+    ```
+
+    This grants visibility to any app that handles Apklis account authentication or the `apklis://` URI scheme, which is how Android 16 resolves the Apklis provider.
+
+    See [Configure AndroidManifest.xml](/guides/android-manifest) for the full manifest setup and an explanation of why both blocks exist.
+  </Accordion>
+
+  <Accordion title="LicenseError code: INVALID_ARGUMENT">
+    **Symptom:** `onError` is called immediately with a `LicenseError` whose `code` is `INVALID_ARGUMENT`, before any network request is made.
+
+    **Cause:** The `licenseUuid` passed to `purchaseLicense`, or the `packageId` passed to `verifyCurrentLicense`, is empty or blank. The library validates these inputs before sending a request and returns this error immediately when they fail.
+
+    **Fix:** Validate your inputs before calling the library. For `verifyCurrentLicense`, use the app's `packageName` property rather than a hardcoded string:
+
+    ```kotlin MainActivity.kt
+    // Use packageName (from Activity or Context) instead of a literal string
+    validator.verifyCurrentLicense(context, packageName, callback)
+    ```
+
+    For `purchaseLicense`, confirm that your license UUID is non-empty before calling:
+
+    ```kotlin
+    val licenseUuid = "your-license-uuid"
+    if (licenseUuid.isNotBlank()) {
+        validator.purchaseLicense(context, licenseUuid, callback)
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="LicenseError code: PURCHASE_FAILED or VERIFICATION_FAILED">
+    **Symptom:** `onError` is called with code `PURCHASE_FAILED` or `VERIFICATION_FAILED`. These codes mean the API returned a `null` response — no HTTP response was received at all.
+
+    **Cause:** The most common cause is that the Apklis `ContentProvider` is not available, which means `ApklisDataGetter` returned `null` account data. This happens when Apklis is not installed, the user is not signed in, or the provider is not visible due to a missing `<queries>` entry.
+
+    **Fix:** Call `ApklisDataGetter.isApklisDataAvailable` before making any license request and handle the unavailable case explicitly:
+
+    ```kotlin MainActivity.kt
+    import cu.uci.android.apklis_license_validator.ApklisDataGetter
+
+    if (!ApklisDataGetter.isApklisDataAvailable(context)) {
+        // Apklis is not available on this device.
+        // Prompt the user to install or open Apklis before retrying.
+        return
+    }
+
+    validator.verifyCurrentLicense(context, packageName, callback)
+    ```
+
+    Also ensure that Apklis is running in the background when you call the library. The `ContentProvider` is served by the Apklis process; if the system has killed it, queries will fail.
+  </Accordion>
+
+  <Accordion title="Invalid response signature error">
+    **Symptom:** `onError` is called with the message `"Invalid response signature"`. The API request reaches the server and a response is returned, but the library rejects it.
+
+    **Cause:** One of the following:
+    - `license_private_key.pub` is missing from `app/src/main/assets/`
+    - The file is present but contains the wrong key (for example, a key from a different developer group)
+    - The file is present but is not in valid PEM format
+
+    **Fix:**
+
+    1. Confirm the file exists at exactly `app/src/main/assets/license_private_key.pub`. The filename is case-sensitive.
+    2. Open the file and verify it starts with `-----BEGIN PUBLIC KEY-----` and ends with `-----END PUBLIC KEY-----`.
+    3. Confirm the key was issued by Apklis for **your** developer account or developer group. Keys are unique per group; using another group's key will cause every signature check to fail.
+    4. Rebuild the project after placing or replacing the file so Gradle includes the updated asset in the APK.
+
+    See [Signature key setup](/guides/signature-key-setup) for the expected file format and step-by-step placement instructions.
+  </Accordion>
+
+  <Accordion title="WebSocket connection errors">
+    **Symptom:** The library logs WebSocket errors or the purchase flow does not receive a real-time payment confirmation, though the purchase itself may succeed.
+
+    **Cause:** The WebSocket client connects to `wss://pubsub.mprc.cu` to receive real-time payment status updates. Connection errors indicate a network issue or that the pubsub server is temporarily unreachable.
+
+    The library handles this automatically: it retries the WebSocket connection up to 10 times using exponential backoff, starting at 1 second and capping at 30 seconds between attempts. You do not need to implement retry logic yourself.
+
+    If connections consistently fail:
+    - Check the device's network connectivity.
+    - Confirm no firewall or VPN on the device or network blocks outbound WebSocket connections to `wss://pubsub.mprc.cu`.
+    - The purchase result is also delivered through the regular HTTP callback, so a WebSocket failure does not necessarily mean the purchase failed — check the `onSuccess` response for `paid: true`.
+  </Accordion>
+
+</AccordionGroup>

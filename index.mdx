@@ -1,97 +1,64 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "ApklisLicenseValidator: Kotlin license validation for Apklis"
+description: "ApklisLicenseValidator is a Kotlin Android library that lets you purchase and verify app licenses through the Apklis platform with a simple callback-based API."
 ---
 
-## Setting up
+ApklisLicenseValidator is a Kotlin library for Android that integrates your app with the [Apklis](https://apklis.cu) app store license system. With two simple method calls, you can purchase licenses via Transfermóvil QR payments and verify whether a user holds a valid license for your app.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Add ApklisLicenseValidator to your Android project via JitPack in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Write your first license check in a few lines of Kotlin
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Purchase a License" icon="credit-card" href="/usage/purchase-license">
+    Guide users through the Transfermóvil QR payment flow
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Verify a License" icon="shield-check" href="/usage/verify-license">
+    Check whether a user has an active license for your package
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What you can do
 
-Everything you need to create world-class documentation.
+ApklisLicenseValidator provides a focused API for two core operations:
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+- **Purchase** — Triggers the Transfermóvil QR dialog, connects to a real-time WebSocket for payment confirmation, and returns the result via a typed callback.
+- **Verify** — Calls the Apklis API to check whether the current user has a paid license for a given package ID, with cryptographic signature verification of the response.
 
-## Need inspiration?
+<CardGroup cols={2}>
+  <Card title="Error handling" icon="triangle-exclamation" href="/usage/error-handling">
+    Understand typed error codes and handle failures gracefully
+  </Card>
+  <Card title="Android Manifest setup" icon="file-code" href="/guides/android-manifest">
+    Required manifest entries for account access and Android 16 compatibility
+  </Card>
+  <Card title="Signature key setup" icon="key" href="/guides/signature-key-setup">
+    Place your developer encryption key in the correct assets path
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/apklis-license-validator">
+    Full reference for all public classes, methods, and types
+  </Card>
+</CardGroup>
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+## Quick example
+
+```kotlin MainActivity.kt
+val validator = ApklisLicenseValidator()
+
+validator.verifyCurrentLicense(this, packageName, object : ApklisLicenseValidator.LicenseCallback {
+    override fun onSuccess(response: Map<String, Any>) {
+        val paid = response["paid"] as? Boolean ?: false
+        if (paid) enablePremiumFeatures() else showUpgradePrompt()
+    }
+
+    override fun onError(error: ApklisLicenseValidator.LicenseError) {
+        Log.e("License", "Verification failed [${error.code}]: ${error.message}")
+    }
+})
+```
+
+<Note>
+  ApklisLicenseValidator requires the Apklis app to be installed on the device and the user to be signed in. Call `ApklisDataGetter.isApklisDataAvailable(context)` to check availability before making license calls.
+</Note>

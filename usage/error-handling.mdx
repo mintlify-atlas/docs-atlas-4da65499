@@ -1,0 +1,128 @@
+---
+title: "Handle errors from ApklisLicenseValidator"
+description: "ApklisLicenseValidator delivers typed errors through LicenseError with a code, message, and optional exception. Learn all error codes and recovery strategies."
+---
+
+All errors from `purchaseLicense` and `verifyCurrentLicense` are delivered through `LicenseCallback.onError(LicenseError)`. The library never throws — if an exception occurs internally, it is caught, wrapped in a `LicenseError`, and passed to your callback on the main thread. This means your callback implementation is the single place to handle every failure scenario.
+
+## The `LicenseError` type
+
+```kotlin ApklisLicenseValidator.kt
+data class LicenseError(
+    val code: String,
+    val message: String,
+    val exception: Exception?
+)
+```
+
+- **`code`** — a stable string identifier for the error category, safe to use in `when` branches.
+- **`message`** — a human-readable description of what went wrong, suitable for logging.
+- **`exception`** — the original `Exception` that caused the error, or `null` if the error was not exception-driven (for example, an empty argument or a null API response).
+
+## Error codes
+
+| Code | Trigger | Recovery |
+|------|---------|----------|
+| `INVALID_ARGUMENT` | `licenseUuid` or `packageId` is blank | Validate your inputs before calling the method |
+| `PURCHASE_ERROR` | An exception was thrown during the purchase flow | Check network connectivity and retry |
+| `PURCHASE_FAILED` | The purchase API returned a `null` response | Check Apklis availability and retry |
+| `VERIFY_ERROR` | An exception was thrown during the verification flow | Check network connectivity and retry |
+| `VERIFICATION_FAILED` | The verification API returned a `null` response | Check Apklis availability and retry |
+
+## Handling errors in practice
+
+Use a `when` block on `error.code` to apply different recovery logic per error type.
+
+### Purchase error handling
+
+```kotlin MainActivity.kt
+validator.purchaseLicense(context, "your-license-uuid", object : LicenseCallback {
+    override fun onSuccess(response: Map<String, Any>) {
+        // ...
+    }
+
+    override fun onError(error: LicenseError) {
+        Log.e("License", "Purchase failed: ${error.message}")
+
+        when (error.code) {
+            "INVALID_ARGUMENT" -> {
+                // Handle invalid license UUID
+            }
+            "PURCHASE_ERROR" -> {
+                // Handle purchase failure
+            }
+            "PURCHASE_FAILED" -> {
+                // Handle no response from server
+            }
+        }
+    }
+})
+```
+
+### Verification error handling
+
+```kotlin MainActivity.kt
+validator.verifyCurrentLicense(context, "com.example.myapp", object : LicenseCallback {
+    override fun onSuccess(response: Map<String, Any>) {
+        // ...
+    }
+
+    override fun onError(error: LicenseError) {
+        Log.e("License", "Verification failed: ${error.message}")
+
+        when (error.code) {
+            "INVALID_ARGUMENT" -> {
+                // Handle invalid package ID
+            }
+            "VERIFY_ERROR" -> {
+                // Handle verification failure
+            }
+            "VERIFICATION_FAILED" -> {
+                // Handle no response from server
+            }
+        }
+    }
+})
+```
+
+## Common failure scenarios
+
+### Apklis not installed or not in background
+
+Both `purchaseLicense` and `verifyCurrentLicense` depend on the Apklis app running in the background to supply the user's access token and device ID. If Apklis is not installed or has been force-stopped, account data will be unavailable and calls will fail with `PURCHASE_ERROR` or `VERIFY_ERROR`.
+
+### User not signed in to Apklis
+
+If no Apklis account is signed in on the device, the library cannot retrieve the access token required for API calls. Ask users to sign in to the Apklis app before calling the library.
+
+### Network unavailable
+
+All API calls require an active internet connection. Network failures surface as `PURCHASE_ERROR` or `VERIFY_ERROR` with the underlying `IOException` available in `error.exception`.
+
+### Invalid or missing RSA signature (403 repeated auth errors)
+
+If the Apklis API returns a 403 repeatedly even after signing in, refreshing the token, and signing out and back in, your `AndroidManifest.xml` may be missing the account query declarations that allow your app to read the Apklis account. Add the following to your manifest:
+
+```xml AndroidManifest.xml
+<queries>
+    <package android:name="cu.uci.android.apklis" />
+</queries>
+```
+
+On Android 16 devices (tested on Google Pixel 8 and Samsung S24), use the intent-based form instead:
+
+```xml AndroidManifest.xml
+<queries>
+    <intent>
+        <action android:name="android.accounts.AccountAuthenticator" />
+    </intent>
+    <intent>
+        <action android:name="android.intent.action.VIEW" />
+        <data android:scheme="apklis" />
+    </intent>
+</queries>
+```
+
+<Note>
+  For a full checklist and more context on the 403 fix, see the [troubleshooting guide](/guides/troubleshooting).
+</Note>

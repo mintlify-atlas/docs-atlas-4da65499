@@ -1,0 +1,112 @@
+---
+title: "ApklisLicenseUtils static utility reference"
+description: "API reference for the ApklisLicenseUtils object, providing JVM-static methods for purchasing and verifying licenses without creating a validator instance."
+---
+
+`ApklisLicenseUtils` is a Kotlin `object` singleton that exposes `@JvmStatic` convenience wrappers around [ApklisLicenseValidator](/api/apklis-license-validator). Each method constructs a new `ApklisLicenseValidator` internally and delegates the call to it, so the threading model, input validation, error codes, and callback contract are identical to the instance-based API. Use `ApklisLicenseUtils` when you want a minimal call-site with no instance to manage.
+
+## `purchaseLicense`
+
+Purchases a license for the given UUID. Delegates to `ApklisLicenseValidator().purchaseLicense(context, licenseUuid, callback)`.
+
+```kotlin
+@JvmStatic
+fun purchaseLicense(
+    context: Context,
+    licenseUuid: String,
+    callback: LicenseCallback
+)
+```
+
+### Parameters
+
+<ParamField path="context" type="Context" required>
+  An Android `Context` used to resolve string resources and passed to the underlying network layer.
+</ParamField>
+
+<ParamField path="licenseUuid" type="String" required>
+  The UUID of the license to purchase. Must not be blank. If blank, `onError` is called immediately with code `INVALID_ARGUMENT` before any network activity occurs.
+</ParamField>
+
+<ParamField path="callback" type="LicenseCallback" required>
+  The [LicenseCallback](/api/license-callback) that receives the outcome. Error codes are the same as `ApklisLicenseValidator.purchaseLicense`: `INVALID_ARGUMENT`, `PURCHASE_ERROR`, `PURCHASE_FAILED`.
+</ParamField>
+
+### Example
+
+```kotlin MainActivity.kt
+ApklisLicenseUtils.purchaseLicense(
+    context = this,
+    licenseUuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    callback = object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            val paid = response["paid"] as? Boolean ?: false
+            if (paid) {
+                enablePremiumFeatures()
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            Log.e("License", "Purchase failed [${error.code}]: ${error.message}")
+        }
+    }
+)
+```
+
+---
+
+## `verifyCurrentLicense`
+
+Verifies the current license for the given package ID. Delegates to `ApklisLicenseValidator().verifyCurrentLicense(context, packageId, callback)`.
+
+```kotlin
+@JvmStatic
+fun verifyCurrentLicense(
+    context: Context,
+    packageId: String,
+    callback: LicenseCallback
+)
+```
+
+### Parameters
+
+<ParamField path="context" type="Context" required>
+  An Android `Context` used to resolve string resources and passed to the underlying network layer.
+</ParamField>
+
+<ParamField path="packageId" type="String" required>
+  The Android package identifier of the application whose license should be verified — for example, `"cu.uci.android.myapp"`. Must not be blank. If blank, `onError` is called immediately with `INVALID_ARGUMENT`.
+</ParamField>
+
+<ParamField path="callback" type="LicenseCallback" required>
+  The [LicenseCallback](/api/license-callback) that receives the outcome. Error codes are the same as `ApklisLicenseValidator.verifyCurrentLicense`: `INVALID_ARGUMENT`, `VERIFY_ERROR`, `VERIFICATION_FAILED`.
+</ParamField>
+
+### Example
+
+```kotlin MainActivity.kt
+ApklisLicenseUtils.verifyCurrentLicense(
+    context = this,
+    packageId = "cu.uci.android.myapp",
+    callback = object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            val paid = response["paid"] as? Boolean ?: false
+            if (paid) {
+                enablePremiumFeatures()
+            } else {
+                showPurchasePrompt()
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            Log.e("License", "Verification failed [${error.code}]: ${error.message}")
+        }
+    }
+)
+```
+
+---
+
+<Info>
+Use `ApklisLicenseUtils` (static) for the simplest call-site when you do not need to hold a validator reference. Use `ApklisLicenseValidator` (instance) when you want explicit lifecycle control — for example, to hold a reference in a `ViewModel`, inject it as a dependency, or replace it with a test double. Both approaches produce exactly the same runtime behavior.
+</Info>

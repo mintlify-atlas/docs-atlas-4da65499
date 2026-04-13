@@ -1,80 +1,149 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get started with ApklisLicenseValidator"
+description: "Learn how to verify and purchase Apklis licenses in your Android app with ApklisLicenseValidator in three steps using real Kotlin examples."
 ---
 
-## Get started in three steps
+This guide walks you through verifying an Apklis license in your Android app and handling the result. By the end you will have a working license check and know how to trigger a purchase when no valid license is found.
 
-Get your documentation site running locally and make your first customization.
+## Verify a license
 
-### Step 1: Set up your local environment
+<Steps>
+  <Step title="Install the library">
+    Add the JitPack repository and the dependency to your Gradle files, then place your `license_private_key.pub` in `android/app/src/main/assets/`. Full instructions are in [Installation](/installation).
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Check Apklis availability">
+    Before calling any license method, confirm that the Apklis app is installed and its `ContentProvider` is accessible on the device. Use `ApklisDataGetter.isApklisDataAvailable`:
 
-### Step 2: Deploy your changes
+    ```kotlin MainActivity.kt
+    import cu.uci.android.apklis_license_validator.ApklisDataGetter
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    val apklisAvailable = ApklisDataGetter.isApklisDataAvailable(context)
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    if (!apklisAvailable) {
+        // Apklis is not installed or the user is not signed in.
+        // Show a message directing the user to install or open Apklis.
+        return
+    }
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    This check queries the Apklis `ContentProvider`. It returns `false` if Apklis is not installed, if the user is not signed in, or if the required permission has not been granted.
+  </Step>
 
-### Step 3: Go live
+  <Step title="Verify the current license">
+    Create an `ApklisLicenseValidator` instance and call `verifyCurrentLicense`. Pass the application context, the package ID you want to verify, and a `LicenseCallback`:
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    ```kotlin MainActivity.kt
+    import cu.uci.android.apklis_license_validator.ApklisLicenseValidator
+    import cu.uci.android.apklis_license_validator.ApklisLicenseValidator.LicenseCallback
+    import cu.uci.android.apklis_license_validator.ApklisLicenseValidator.LicenseError
+
+    val validator = ApklisLicenseValidator()
+
+    validator.verifyCurrentLicense(context, "com.example.myapp", object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            val license = response["license"] as? String ?: ""
+            val paid = response["paid"] as? Boolean ?: false
+            val username = response["username"] as? String ?: ""
+
+            if (paid && license.isNotEmpty()) {
+                // Valid license found
+                Log.d("License", "Valid license found: $license for user: $username")
+                enablePremiumFeatures()
+            } else {
+                // No valid license
+                Log.d("License", "No valid license found")
+                disablePremiumFeatures()
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            Log.e("License", "Verification failed: ${error.message}")
+            disablePremiumFeatures()
+        }
+    })
+    ```
+
+    The callback is delivered on the main thread, so you can update the UI directly inside `onSuccess` and `onError`.
+  </Step>
+
+  <Step title="Handle the response">
+    The `onSuccess` callback receives a `Map<String, Any>` with the following fields:
+
+    | Field | Type | Description |
+    |---|---|---|
+    | `license` | `String` | The license identifier. Empty string if no valid license exists. |
+    | `paid` | `Boolean` | `true` if a valid paid license was found for this package and user. |
+    | `username` | `String` | The Apklis username associated with the license. |
+
+    When `paid` is `true` and `license` is non-empty, the user has a valid license. When `paid` is `false`, you can prompt them to purchase.
+
+    If the API returns an error within a technically successful HTTP response, the map will contain an `error` key:
+
+    | Field | Type | Description |
+    |---|---|---|
+    | `error` | `String` | Error message returned by the API. |
+    | `username` | `String` | The Apklis username. |
+    | `status_code` | `Int` | HTTP status code (present only on API errors). |
+  </Step>
+</Steps>
+
+## Purchase a license
+
+When verification shows no valid license, use `ApklisLicenseUtils` to trigger the purchase flow:
+
+```kotlin MainActivity.kt
+import cu.uci.android.apklis_license_validator.ApklisLicenseValidator.LicenseCallback
+import cu.uci.android.apklis_license_validator.ApklisLicenseValidator.LicenseError
+import cu.uci.android.apklis_license_validator.ApklisLicenseUtils
+
+ApklisLicenseUtils.purchaseLicense(context, "your-license-uuid", object : LicenseCallback {
+    override fun onSuccess(response: Map<String, Any>) {
+        val success = response["success"] as? Boolean ?: false
+        val paid = response["paid"] as? Boolean ?: false
+        val license = response["license"] as? String ?: ""
+        val username = response["username"] as? String ?: ""
+
+        if (success && paid) {
+            Log.d("License", "Payment completed for license: $license")
+            enablePremiumFeatures()
+        } else if (response.containsKey("error")) {
+            val error = response["error"] as? String ?: "Unknown error"
+            Log.e("License", "Purchase error: $error")
+        }
+    }
+
+    override fun onError(error: LicenseError) {
+        Log.e("License", "Purchase failed: ${error.message}")
+    }
+})
+```
+
+`ApklisLicenseUtils` is a Kotlin `object` that provides the same methods as `ApklisLicenseValidator` without requiring you to manage an instance. Use it for one-off calls; use `ApklisLicenseValidator` directly when you want to hold a reference.
+
+### Purchase response fields
+
+| Field | Type | Description |
+|---|---|---|
+| `success` | `Boolean` | `true` if the payment was completed. |
+| `paid` | `Boolean` | `true` if the license is now paid. |
+| `license` | `String` | The license identifier. |
+| `username` | `String` | The Apklis username. |
+| `error` | `String` | Present when the payment failed or the dialog was closed. |
+
+### Error codes
+
+Both `verifyCurrentLicense` and `purchaseLicense` deliver a `LicenseError` to `onError` if the operation cannot complete. The `code` field lets you handle each case:
+
+| Code | Trigger |
+|---|---|
+| `INVALID_ARGUMENT` | The package ID or license UUID was blank. |
+| `VERIFY_ERROR` | An exception occurred during verification. |
+| `VERIFICATION_FAILED` | The API returned no response. |
+| `PURCHASE_ERROR` | An exception occurred during the purchase. |
+| `PURCHASE_FAILED` | The API returned no response for the purchase. |
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
+- [Verify a license](/usage/verify-license) — detailed reference for `verifyCurrentLicense`
+- [Purchase a license](/usage/purchase-license) — detailed reference for `purchaseLicense` and the QR payment flow

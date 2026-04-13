@@ -1,0 +1,199 @@
+---
+title: "Data models reference for ApklisLicenseValidator"
+description: "Reference for internal data models used by ApklisLicenseValidator: VerifyLicenseResponse, LicenseRequest, ApklisAccountData, and PaymentResponse types."
+---
+
+These data classes are used internally by the library to serialize and deserialize API requests and responses. You interact with them indirectly through the `Map<String, Any>` delivered to [LicenseCallback.onSuccess](/api/license-callback#onsuccess). You never construct these types yourself.
+
+---
+
+## `ApiResult`
+
+A sealed class that wraps every HTTP response from [ApiService](/api/api-service). It carries either a successful result with optional response headers, an HTTP-level error, or an exception thrown during the call.
+
+```kotlin ApiResult.kt
+sealed class ApiResult<out T> {
+    data class Success<out T>(
+        val data: T,
+        val headers: Map<String, String>? = null
+    ) : ApiResult<T>()
+
+    data class Error(
+        val code: Int?,
+        val message: String,
+        val headers: Map<String, String>? = null
+    ) : ApiResult<Nothing>()
+
+    data class Exception(
+        val throwable: Throwable
+    ) : ApiResult<Nothing>()
+}
+```
+
+<ResponseField name="Success.data" type="T">
+  The deserialized response body. The concrete type depends on the calling method — `VerifyLicenseResponse` for `verifyCurrentLicense`, `PaymentResponse` for `payLicenseWithTF`.
+</ResponseField>
+
+<ResponseField name="Success.headers" type="Map<String, String>?">
+  The response headers as a flat string map. The library reads the `signature` header from here to pass to `SignatureVerificationService`.
+</ResponseField>
+
+<ResponseField name="Error.code" type="Int?">
+  The HTTP status code. `null` if the error occurred before a response was received.
+</ResponseField>
+
+<ResponseField name="Error.message" type="String">
+  The raw error response body, or a fallback string in the format `"HTTP {code}: {message}"` if the body is empty.
+</ResponseField>
+
+<ResponseField name="Exception.throwable" type="Throwable">
+  The exception thrown during the call. Typically an `IOException` for network failures or a `JsonSyntaxException` for malformed responses.
+</ResponseField>
+
+---
+
+## `VerifyLicenseResponse`
+
+Represents the license payload returned by the verify endpoint and by the pay endpoint when a license is granted immediately (without a QR step).
+
+```kotlin LicenseResponse.kt
+data class VerifyLicenseResponse(
+    @SerializedName("expire_in") val expireIn: String?,
+    @SerializedName("license") val license: String?
+)
+```
+
+<ResponseField name="expireIn" type="String?">
+  The license expiry date or duration string as returned by the Apklis API. The format is server-defined. `null` if the response does not include an expiry.
+</ResponseField>
+
+<ResponseField name="license" type="String?">
+  The license identifier string. `null` if the response does not include a license (for example, when a QR payment is still pending).
+</ResponseField>
+
+---
+
+## `PaymentResponse`
+
+A sealed class wrapping the two possible outcomes of `payLicenseWithTF`. The library selects the variant by trying to parse the response as `VerifyLicenseResponse` first; if that produces a non-null `license` or `expireIn`, it returns `DirectLicense`. Otherwise it returns `Qr`.
+
+```kotlin PaymentResponse.kt
+sealed class PaymentResponse {
+    data class Qr(val qrCode: QrCode) : PaymentResponse()
+    data class DirectLicense(val license: VerifyLicenseResponse) : PaymentResponse()
+}
+```
+
+<ResponseField name="Qr.qrCode" type="QrCode">
+  The QR code data to display to the user. Contains the transaction ID, amount, currency, provider number, and version fields required to render the Transfermóvil QR.
+</ResponseField>
+
+<ResponseField name="DirectLicense.license" type="VerifyLicenseResponse">
+  The license granted immediately, without a QR payment step. Contains `expireIn` and `license` fields.
+</ResponseField>
+
+---
+
+## `LicenseRequest`
+
+The POST body sent to the `verify` endpoint by `verifyCurrentLicense`.
+
+```kotlin LicenseRequest.kt
+data class LicenseRequest(
+    @SerializedName("package_name") val packageName: String,
+    @SerializedName("device") val device: String
+)
+```
+
+<ResponseField name="packageName" type="String">
+  Serialized as `package_name`. The Android package identifier of the app whose license is being verified — for example, `"cu.uci.android.myapp"`.
+</ResponseField>
+
+<ResponseField name="device" type="String">
+  Serialized as `device`. The device identifier retrieved from the Apklis `ContentProvider`, stored in `ApklisAccountData.deviceId`.
+</ResponseField>
+
+---
+
+## `PaymentRequest`
+
+The POST body sent to the `pay-with-transfermovil` endpoint by `payLicenseWithTF`.
+
+```kotlin PaymentRequest.kt
+data class PaymentRequest(
+    @SerializedName("device") val device: String
+)
+```
+
+<ResponseField name="device" type="String">
+  Serialized as `device`. The device identifier retrieved from the Apklis `ContentProvider`.
+</ResponseField>
+
+---
+
+## `ApklisAccountData`
+
+Holds the account credentials retrieved from the Apklis `ContentProvider` before any API call is made. The library reads these values from the ContentProvider and passes them into the relevant API methods. The `toString()` implementation redacts `deviceId`, `accessToken`, and `code` in logs.
+
+```kotlin ApklisAccountData.kt
+data class ApklisAccountData(
+    val username: String?,
+    val deviceId: String?,
+    val accessToken: String?,
+    val code: String?
+)
+```
+
+<ResponseField name="username" type="String?">
+  The Apklis account username. Used for logging; not sent in API requests.
+</ResponseField>
+
+<ResponseField name="deviceId" type="String?">
+  The device identifier. Passed as the `device` field in `LicenseRequest` and `PaymentRequest`.
+</ResponseField>
+
+<ResponseField name="accessToken" type="String?">
+  The Apklis OAuth access token. Sent as a Bearer token in the `Authorization` header of every API request.
+</ResponseField>
+
+<ResponseField name="code" type="String?">
+  The Apklis account code. Used together with `deviceId` to form the NATS subscription channel `APKLIS_DEVICES.<code>.<deviceId>` in [WebSocketClient](/api/websocket-client).
+</ResponseField>
+
+---
+
+## `QrCode`
+
+The QR code payload returned by the pay endpoint when the user must complete payment via Transfermóvil. This model is `Parcelable` so it can be passed between Android components.
+
+```kotlin QrCode.kt
+@Keep
+@Parcelize
+data class QrCode(
+    @SerializedName("id_transaccion") val idTransaccion: String,
+    @SerializedName("importe") val importe: String,
+    @SerializedName("moneda") val moneda: String,
+    @SerializedName("numero_proveedor") val numeroProveedor: String,
+    @SerializedName("version") val version: String
+) : Parcelable
+```
+
+<ResponseField name="idTransaccion" type="String">
+  Serialized as `id_transaccion`. The unique transaction identifier for this payment session.
+</ResponseField>
+
+<ResponseField name="importe" type="String">
+  Serialized as `importe`. The payment amount as a string.
+</ResponseField>
+
+<ResponseField name="moneda" type="String">
+  Serialized as `moneda`. The currency code for the transaction.
+</ResponseField>
+
+<ResponseField name="numeroProveedor" type="String">
+  Serialized as `numero_proveedor`. The provider number required by the Transfermóvil QR format.
+</ResponseField>
+
+<ResponseField name="version" type="String">
+  Serialized as `version`. The QR code format version.
+</ResponseField>

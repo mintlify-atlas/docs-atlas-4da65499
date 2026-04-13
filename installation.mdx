@@ -1,0 +1,130 @@
+---
+title: "Install ApklisLicenseValidator in your Android project"
+description: "Add ApklisLicenseValidator to your Android app using JitPack. Configure Gradle repositories and dependencies, then place your license key in assets."
+---
+
+ApklisLicenseValidator is published on [JitPack](https://jitpack.io/#z17-cuba/ApklisLicenseValidator). Installation involves three steps: pointing Gradle at the JitPack repository, adding the dependency, and placing your developer encryption key in the assets folder.
+
+## Steps
+
+<Steps>
+  <Step title="Add the JitPack repository">
+    Add the JitPack Maven repository to your project's repository configuration.
+
+    If your project uses a `settings.gradle` file for repository management (the default since Android Gradle Plugin 7+), add it there. Otherwise, add it to your root `build.gradle`.
+
+    <CodeGroup>
+
+    ```kotlin settings.gradle.kts
+    dependencyResolutionManagement {
+        repositories {
+            google()
+            mavenCentral()
+            maven { url = uri("https://jitpack.io") }
+        }
+    }
+    ```
+
+    ```groovy settings.gradle
+    dependencyResolutionManagement {
+        repositories {
+            google()
+            mavenCentral()
+            maven { url 'https://jitpack.io' }
+        }
+    }
+    ```
+
+    </CodeGroup>
+
+    If your project still uses `allprojects` blocks in the root `build.gradle`:
+
+    <CodeGroup>
+
+    ```kotlin build.gradle.kts (root)
+    allprojects {
+        repositories {
+            google()
+            mavenCentral()
+            maven { url = uri("https://jitpack.io") }
+        }
+    }
+    ```
+
+    ```groovy build.gradle (root)
+    allprojects {
+        repositories {
+            google()
+            mavenCentral()
+            maven { url 'https://jitpack.io' }
+        }
+    }
+    ```
+
+    </CodeGroup>
+  </Step>
+
+  <Step title="Add the dependency">
+    Add the library to your app module's `build.gradle` or `build.gradle.kts`:
+
+    <CodeGroup>
+
+    ```kotlin app/build.gradle.kts
+    dependencies {
+        implementation("com.github.z17-cuba:ApklisLicenseValidator:v.1.0.3")
+    }
+    ```
+
+    ```groovy app/build.gradle
+    dependencies {
+        implementation 'com.github.z17-cuba:ApklisLicenseValidator:v.1.0.3'
+    }
+    ```
+
+    </CodeGroup>
+
+    <Note>
+      Always check [JitPack](https://jitpack.io/#z17-cuba/ApklisLicenseValidator) for the latest available version before adding the dependency.
+    </Note>
+  </Step>
+
+  <Step title="Place your developer encryption key">
+    Copy your encryption key file into your app's assets directory at:
+
+    ```
+    android/app/src/main/assets/license_private_key.pub
+    ```
+
+    This key is used by `SignatureVerificationService` to verify RSA signatures on every API response from Apklis.
+
+    <Note>
+      The `license_private_key.pub` file is unique to your developer group and is issued by Apklis. Each developer group receives a different key. Contact the Apklis team if you do not have yours. See [Signature key setup](/guides/signature-key-setup) for details.
+    </Note>
+  </Step>
+
+  <Step title="Sync the project">
+    In Android Studio, select **File → Sync Project with Gradle Files**. Gradle will download the library from JitPack and make its classes available in your app module.
+  </Step>
+</Steps>
+
+## Required permissions
+
+The library's manifest declares the permissions it needs. Android will merge them into your app's manifest automatically during the build. You do not need to copy them manually.
+
+The most important permission for the account lookup is:
+
+```xml AndroidManifest.xml (merged automatically)
+<uses-permission android:name="android.permission.GET_ACCOUNTS" />
+<uses-permission android:name="android.permission.AUTHENTICATE_ACCOUNTS" />
+<uses-permission android:name="cu.uci.android.apklis.READ_ACCOUNT_DATA" />
+<uses-permission android:name="android.permission.INTERNET" />
+```
+
+`GET_ACCOUNTS` and `AUTHENTICATE_ACCOUNTS` are used by `ApklisDataGetter` to read the signed-in Apklis account. The custom `cu.uci.android.apklis.READ_ACCOUNT_DATA` permission is required to query the Apklis `ContentProvider`.
+
+For full details on what each permission does, see [Android manifest permissions](/guides/android-manifest).
+
+## Next steps
+
+- [Quickstart](/quickstart) — verify a license and handle the result in minutes
+- [Signature key setup](/guides/signature-key-setup) — understand the developer key and how to manage it

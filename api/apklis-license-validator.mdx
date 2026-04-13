@@ -1,0 +1,132 @@
+---
+title: "ApklisLicenseValidator class reference"
+description: "Full API reference for the ApklisLicenseValidator class. Documents purchaseLicense and verifyCurrentLicense methods, parameters, and async callback behavior."
+---
+
+`ApklisLicenseValidator` is the main entry point for license operations in the Apklis platform. Both methods dispatch network work on `Dispatchers.IO` using Kotlin coroutines, so the calling thread is never blocked. Results are delivered back on `Dispatchers.Main` via [LicenseCallback](/api/license-callback), which means you can update the UI directly inside the callback without additional thread marshalling. If you prefer static call-site syntax without managing an instance, use [ApklisLicenseUtils](/api/apklis-license-utils) instead.
+
+## `purchaseLicense`
+
+Initiates a license purchase for the given UUID. Input is validated synchronously before any coroutine is launched: if `licenseUuid` is blank, `onError` is called immediately with code `INVALID_ARGUMENT` and the method returns.
+
+```kotlin
+fun purchaseLicense(
+    context: Context,
+    licenseUuid: String,
+    callback: LicenseCallback
+)
+```
+
+### Parameters
+
+<ParamField path="context" type="Context" required>
+  An Android `Context` used to resolve string resources and passed through to the underlying network layer. An `Activity` or application context are both valid.
+</ParamField>
+
+<ParamField path="licenseUuid" type="String" required>
+  The UUID of the license to purchase, as configured in the Apklis developer dashboard. Must not be blank; passing an empty or whitespace-only string fires `onError` with `INVALID_ARGUMENT` before any network activity occurs.
+</ParamField>
+
+<ParamField path="callback" type="LicenseCallback" required>
+  The [LicenseCallback](/api/license-callback) that receives the outcome. `onSuccess` is called with the server response map when the purchase completes; `onError` is called for blank input, a null response, or any thrown exception.
+</ParamField>
+
+### Error codes
+
+| Code | Trigger |
+|---|---|
+| `INVALID_ARGUMENT` | `licenseUuid` was blank |
+| `PURCHASE_ERROR` | An exception was thrown during the network call |
+| `PURCHASE_FAILED` | The network call completed but returned a null response |
+
+### Example
+
+```kotlin MainActivity.kt
+val validator = ApklisLicenseValidator()
+
+validator.purchaseLicense(
+    context = this,
+    licenseUuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    callback = object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            val paid = response["paid"] as? Boolean ?: false
+            if (paid) {
+                enablePremiumFeatures()
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            Log.e("License", "Purchase failed [${error.code}]: ${error.message}")
+        }
+    }
+)
+```
+
+---
+
+## `verifyCurrentLicense`
+
+Checks whether the current user holds a valid paid license for the given package. If `packageId` is blank, `onError` is called immediately with `INVALID_ARGUMENT` and no coroutine is launched.
+
+```kotlin
+fun verifyCurrentLicense(
+    context: Context,
+    packageId: String,
+    callback: LicenseCallback
+)
+```
+
+### Parameters
+
+<ParamField path="context" type="Context" required>
+  An Android `Context` used to resolve string resources and passed to the underlying network layer.
+</ParamField>
+
+<ParamField path="packageId" type="String" required>
+  The Android package identifier of the application whose license should be verified — for example, `"cu.uci.android.myapp"`. Must not be blank.
+</ParamField>
+
+<ParamField path="callback" type="LicenseCallback" required>
+  The [LicenseCallback](/api/license-callback) that receives the outcome. `onSuccess` is called with the server response map when verification completes; `onError` is called for blank input, a null response, or any thrown exception.
+</ParamField>
+
+### Error codes
+
+| Code | Trigger |
+|---|---|
+| `INVALID_ARGUMENT` | `packageId` was blank |
+| `VERIFY_ERROR` | An exception was thrown during the network call |
+| `VERIFICATION_FAILED` | The network call completed but returned a null response |
+
+### Example
+
+```kotlin MainActivity.kt
+val validator = ApklisLicenseValidator()
+
+validator.verifyCurrentLicense(
+    context = this,
+    packageId = "cu.uci.android.myapp",
+    callback = object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            val paid = response["paid"] as? Boolean ?: false
+            if (paid) {
+                enablePremiumFeatures()
+            } else {
+                showPurchasePrompt()
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            Log.e("License", "Verification failed [${error.code}]: ${error.message}")
+        }
+    }
+)
+```
+
+---
+
+## Thread safety
+
+Both methods are safe to call from any thread. All network work runs on `Dispatchers.IO`. Both `onSuccess` and `onError` are always dispatched to `Dispatchers.Main`, so you can update UI elements directly inside the callback without wrapping in `runOnUiThread`.
+
+The synchronous `INVALID_ARGUMENT` fast-path fires on the calling thread before any coroutine is launched. If you call either method from the main thread, this fast-path callback also arrives on the main thread.

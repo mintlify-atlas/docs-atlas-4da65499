@@ -1,0 +1,116 @@
+---
+title: "SignatureVerificationService: RSA response verification"
+description: "Internal RSA signature verifier in ApklisLicenseValidator. Reads license_private_key.pub from assets and verifies SHA256withRSA signatures on API responses."
+---
+
+`SignatureVerificationService` reads your app's `license_private_key.pub` asset, parses it as a PEM RSA public key, and verifies the `signature` header attached to each Apklis API response using `SHA256withRSA`. The library calls this service automatically after every successful API response — you do not invoke it directly. If the key file is missing or the signature does not match, the library treats the response as invalid and delivers an error through [LicenseCallback](/api/license-callback).
+
+## Key file
+
+Place your RSA public key at the following path inside your Android app module:
+
+```
+app/src/main/assets/license_private_key.pub
+```
+
+The file must be in standard PEM format with `-----BEGIN PUBLIC KEY-----` and `-----END PUBLIC KEY-----` headers. Apklis provides this file when you register your app in the developer dashboard. See [Signature key setup](/guides/signature-key-setup) for step-by-step instructions.
+
+```
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...
+-----END PUBLIC KEY-----
+```
+
+<Warning>
+If `license_private_key.pub` is missing from your assets, `verifySignature` returns `false` for every response, and all license operations will fail with an error.
+</Warning>
+
+---
+
+## `verifySignature`
+
+Reads the key file from assets, writes it to internal storage, parses the PEM content, and verifies the given data against the provided Base64-encoded signature.
+
+```kotlin
+fun verifySignature(
+    context: Context,
+    data: ByteArray,
+    signatureBase64: String
+): Boolean
+```
+
+### Parameters
+
+<ParamField path="context" type="Context" required>
+  An Android `Context` used to open the `assets` directory and write to `filesDir`. An `Activity` or application context are both valid.
+</ParamField>
+
+<ParamField path="data" type="ByteArray" required>
+  The raw response body bytes to verify. The library passes the API response body here.
+</ParamField>
+
+<ParamField path="signatureBase64" type="String" required>
+  The Base64-encoded RSA signature, taken from the `signature` response header returned by the Apklis API.
+</ParamField>
+
+### Return value
+
+Returns `true` if the signature is valid, `false` in all other cases — including a missing key file, a malformed PEM, an invalid Base64 signature, or any exception during verification.
+
+### Verification steps
+
+The method performs the following steps internally:
+
+<Steps>
+  <Step title="Load key bytes from assets">
+    Opens `license_private_key.pub` via `context.assets.open(keyFilename)` and reads all bytes.
+  </Step>
+  <Step title="Write to internal storage">
+    Writes the bytes to `context.filesDir/license_private_key.pub` so they can be read as a `File`.
+  </Step>
+  <Step title="Parse PEM to DER">
+    Strips the `-----BEGIN PUBLIC KEY-----` and `-----END PUBLIC KEY-----` headers, removes all whitespace, and Base64-decodes the remainder to obtain the DER-encoded key bytes.
+
+    ```kotlin SignatureVerificationService.kt
+    val cleaned = pem
+        .replace("-----BEGIN PUBLIC KEY-----", "")
+        .replace("-----END PUBLIC KEY-----", "")
+        .replace("\\s".toRegex(), "")
+    return Base64.getDecoder().decode(cleaned)
+    ```
+  </Step>
+  <Step title="Construct RSA PublicKey">
+    Wraps the DER bytes in an `X509EncodedKeySpec` and calls `KeyFactory.getInstance("RSA").generatePublic(keySpec)`.
+
+    ```kotlin SignatureVerificationService.kt
+    val keySpec = X509EncodedKeySpec(publicKeyBytes)
+    val keyFactory = KeyFactory.getInstance("RSA")
+    val publicKey: PublicKey = keyFactory.generatePublic(keySpec)
+    ```
+  </Step>
+  <Step title="Verify signature">
+    Base64-decodes `signatureBase64`, then uses `Signature.getInstance("SHA256withRSA")` to verify the data.
+
+    ```kotlin SignatureVerificationService.kt
+    val signatureBytes = Base64.getDecoder().decode(signatureBase64)
+    val signature = Signature.getInstance("SHA256withRSA")
+    signature.initVerify(publicKey)
+    signature.update(data)
+    signature.verify(signatureBytes)
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Failure behavior
+
+Any failure during verification — a missing asset, a bad PEM structure, an undecodable signature, or a cryptographic mismatch — is caught by a top-level `try/catch` that returns `false`. The library interprets a `false` return as a failed verification and propagates an error to `LicenseCallback.onError`.
+
+```kotlin SignatureVerificationService.kt
+} catch (e: Exception) {
+    false
+}
+```
+
+This means signature failures are silent at the `SignatureVerificationService` level. If you suspect a key mismatch, confirm that the file at `app/src/main/assets/license_private_key.pub` matches the key configured in your Apklis developer dashboard.

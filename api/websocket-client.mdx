@@ -1,0 +1,143 @@
+---
+title: "WebSocketClient: real-time payment notifications"
+description: "Internal WebSocket client in ApklisLicenseValidator for real-time Transfermóvil payment notifications. Connects to NATS over WSS with auto-reconnect."
+---
+
+`WebSocketClient` connects to `wss://pubsub.mprc.cu` using the NATS protocol over WebSocket to receive real-time payment-license events during the QR payment flow. When the user scans a QR code and completes a Transfermóvil payment, the server publishes a `payment-license` message to a device-specific NATS channel. `WebSocketClient` receives that message and notifies `QrDialogManager` so the library can close the QR dialog and deliver the result. The library manages the entire `WebSocketClient` lifecycle during `purchaseLicense` — you do not interact with it directly.
+
+## Connection lifecycle
+
+```
+init(code, deviceId)
+    └── connectAndSubscribe()
+            └── onOpen()
+                    ├── sendConnectMessage()       // NATS CONNECT handshake
+                    ├── subscribeToChannel()       // SUB APKLIS_DEVICES.<code>.<deviceId>
+                    └── startPingPong()            // PING every 30 seconds
+                            └── onMessage("payment-license")
+                                    └── QrDialogManager.notifyPaymentCompleted()
+```
+
+---
+
+## `init`
+
+Stores the `code` and `deviceId` values and initializes the `OkHttpClient`. Call this before `connectAndSubscribe`.
+
+```kotlin
+fun init(code: String, deviceId: String)
+```
+
+### Parameters
+
+<ParamField path="code" type="String" required>
+  The Apklis account code retrieved from the Apklis `ContentProvider`. Used as part of the NATS channel name.
+</ParamField>
+
+<ParamField path="deviceId" type="String" required>
+  The device identifier retrieved from the Apklis `ContentProvider`. Used as part of the NATS channel name.
+</ParamField>
+
+---
+
+## `connectAndSubscribe`
+
+Opens the WebSocket connection to `wss://pubsub.mprc.cu`. On a successful connection, the client sends a NATS `CONNECT` message, subscribes to `APKLIS_DEVICES.<code>.<deviceId>`, and starts the ping/pong loop. If the connection is already established or a reconnection is already in progress, the call is a no-op.
+
+```kotlin
+fun connectAndSubscribe()
+```
+
+### NATS channel
+
+```
+APKLIS_DEVICES.<code>.<deviceId>
+```
+
+The client listens on this channel for JSON messages with `"type": "payment-license"`. When such a message arrives, it extracts the `name` field from the `message` object and calls `QrDialogManager.notifyPaymentCompleted(licenseName)`.
+
+---
+
+## `disconnect`
+
+Closes the WebSocket with close code `1000` (normal closure) and cancels all pending ping and reconnect jobs. After calling this method, no further reconnection attempts are made.
+
+```kotlin
+fun disconnect()
+```
+
+---
+
+## Auto-reconnect
+
+`WebSocketClient` automatically reconnects on recoverable errors using exponential backoff. A recoverable error is any `SocketTimeoutException`, `SocketException`, or a message containing `"Software caused connection abort"`, `"Connection reset"`, `"Network is unreachable"`, or `"Connection refused"`.
+
+| Parameter | Value |
+|---|---|
+| Maximum attempts | 10 |
+| Initial delay | 1,000 ms |
+| Maximum delay | 30,000 ms |
+| Backoff multiplier | 1.5× |
+
+The delay for attempt *n* is `min(1000 × 1.5^n, 30000)` milliseconds. After 10 failed attempts, `WebSocketEventListener.onError` is called with a final failure message and no further reconnection is scheduled.
+
+```kotlin WebSocketClient.kt
+private const val MAX_RECONNECT_ATTEMPTS = 10
+private const val INITIAL_RECONNECT_DELAY = 1000L
+private const val MAX_RECONNECT_DELAY = 30000L
+private const val BACKOFF_MULTIPLIER = 1.5
+```
+
+A server-initiated close with code `1000` (normal closure) does not trigger reconnection.
+
+---
+
+## Ping/pong
+
+The client sends a NATS `PING` message every 30 seconds to keep the connection alive. The server responds with `PONG`. If the server sends a `PING`, the client replies with `PONG`. If the server returns `-ERR Stale Connection`, the client calls `reconnect()`.
+
+```kotlin WebSocketClient.kt
+private const val PING_INTERVAL = 30_000L // 30 seconds
+```
+
+---
+
+## `WebSocketEventListener`
+
+Implement this interface to observe connection state changes. The library passes an internal listener when it constructs `WebSocketClient`; you do not implement this interface yourself unless you are extending the library.
+
+```kotlin WebSocketClient.kt
+interface WebSocketEventListener {
+    fun onConnected()
+    fun onDisconnected(reason: String?)
+    fun onError(error: String)
+}
+```
+
+<ResponseField name="onConnected" type="fun">
+  Called when the WebSocket connection is established and the NATS `CONNECT` handshake is complete.
+</ResponseField>
+
+<ResponseField name="onDisconnected" type="fun">
+  Called when the WebSocket is closing. `reason` is the close reason string from the server, or `null` if unavailable.
+</ResponseField>
+
+<ResponseField name="onError" type="fun">
+  Called on connection failure, unrecoverable error, or when the maximum reconnect attempts are exhausted. `error` is a human-readable description of the failure.
+</ResponseField>
+
+---
+
+## `WebSocketHolder`
+
+`WebSocketHolder` is a singleton object that holds the active `WebSocketClient` instance. The library stores and retrieves the client through this object to ensure a single connection exists at any time.
+
+```kotlin WebSocketClient.kt
+object WebSocketHolder {
+    var client: WebSocketClient? = null
+}
+```
+
+<Note>
+Do not replace `WebSocketHolder.client` from your own code. The library manages this reference during the `purchaseLicense` flow.
+</Note>

@@ -1,0 +1,164 @@
+---
+title: "Verify an active Apklis license for your app"
+description: "Use ApklisLicenseValidator to check whether a user has a valid license for a given package ID. Covers both instance and static patterns with response handling."
+---
+
+Calling `verifyCurrentLicense` checks whether the signed-in Apklis user has a valid license for a given package ID. The library calls the Apklis API with the package ID and device info, then verifies the RSA signature of the response to confirm the answer came from a trusted source. The result — a valid license, no license, or an error — is delivered to your `LicenseCallback` on the main thread. Nothing is thrown.
+
+## Usage
+
+<Tabs>
+  <Tab title="Instance-based">
+    Create an `ApklisLicenseValidator` instance and call `verifyCurrentLicense` on it.
+
+    ```kotlin MainActivity.kt
+    val validator = ApklisLicenseValidator()
+
+    validator.verifyCurrentLicense(context, "com.example.myapp", object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            // License verification successful
+            Log.d("License", "Verification successful: $response")
+
+            // Handle the response data
+            val license = response["license"] as? String ?: ""
+            val paid = response["paid"] as? Boolean ?: false
+            val username = response["username"] as? String ?: ""
+
+            if (paid && license.isNotEmpty()) {
+                // Valid license found
+                Log.d("License", "Valid license found: $license for user: $username")
+                enablePremiumFeatures()
+            } else {
+                // No valid license
+                Log.d("License", "No valid license found")
+                disablePremiumFeatures()
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            // Handle verification error
+            Log.e("License", "Verification failed: ${error.message}")
+
+            when (error.code) {
+                "INVALID_ARGUMENT" -> {
+                    // Handle invalid package ID
+                }
+                "VERIFY_ERROR" -> {
+                    // Handle verification failure
+                }
+                "VERIFICATION_FAILED" -> {
+                    // Handle no response from server
+                }
+            }
+        }
+    })
+    ```
+  </Tab>
+  <Tab title="Static utility">
+    Use `ApklisLicenseUtils` for a one-liner call without managing an instance. The complete example below uses `packageName` to verify the current app.
+
+    ```kotlin MainActivity.kt
+    ApklisLicenseUtils.verifyCurrentLicense(this, packageName, object : LicenseCallback {
+        override fun onSuccess(response: Map<String, Any>) {
+            // License verification successful
+            Log.d("License", "Verification successful: $response")
+
+            // Process the response
+            val license = response["license"] as? String ?: ""
+            val paid = response["paid"] as? Boolean ?: false
+            val username = response["username"] as? String ?: ""
+
+            if (paid && license.isNotEmpty()) {
+                // License is valid, enable features
+                Log.d("License", "Valid license found: $license for user: $username")
+                enablePremiumFeatures()
+            } else {
+                // No valid license found
+                Log.d("License", "No valid license found")
+                disablePremiumFeatures()
+            }
+        }
+
+        override fun onError(error: LicenseError) {
+            // Handle verification error
+            Log.e("License", "Verification failed: ${error.message}")
+
+            // Disable premium features on verification failure
+            disablePremiumFeatures()
+        }
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Parameters
+
+<ParamField path="context" type="Context" required>
+  The Android `Context` used to retrieve account data, read string resources, and dispatch the callback on the main thread.
+</ParamField>
+
+<ParamField path="packageId" type="String" required>
+  The package ID to verify, for example `com.example.myapp`. Must not be blank — passing an empty or whitespace-only string immediately fires `onError` with code `INVALID_ARGUMENT`.
+</ParamField>
+
+<ParamField path="callback" type="LicenseCallback" required>
+  The callback interface that receives the result. `onSuccess` is called with the response map regardless of whether a license was found; `onError` is called only if an exception occurs or the API returns no response.
+</ParamField>
+
+<Tip>
+  Use the `packageName` property (available on any `Activity` or `Context`) to verify the current app without hard-coding the package ID:
+
+  ```kotlin MainActivity.kt
+  ApklisLicenseUtils.verifyCurrentLicense(this, packageName, callback)
+  ```
+</Tip>
+
+## Response format
+
+`onSuccess` receives a `Map<String, Any>`. The map shape depends on the outcome:
+
+### Valid license found
+
+<ResponseField name="license" type="String" required>
+  The name of the active license associated with this package ID and user.
+</ResponseField>
+
+<ResponseField name="paid" type="Boolean" required>
+  `true` when a license exists for this user and package.
+</ResponseField>
+
+<ResponseField name="username" type="String" required>
+  The Apklis account username that holds the license.
+</ResponseField>
+
+### No valid license
+
+<ResponseField name="license" type="String" required>
+  Empty string `""` — no license was found for this user and package.
+</ResponseField>
+
+<ResponseField name="paid" type="Boolean" required>
+  `false`.
+</ResponseField>
+
+<ResponseField name="username" type="String" required>
+  The Apklis account username that was checked.
+</ResponseField>
+
+### Error during verification
+
+<ResponseField name="error" type="String" required>
+  A message describing what went wrong.
+</ResponseField>
+
+<ResponseField name="username" type="String" required>
+  The Apklis account username associated with the session.
+</ResponseField>
+
+<ResponseField name="status_code" type="Integer">
+  The HTTP status code from the Apklis API, if the error originated from an API response. Only present on API errors, not on network exceptions or signature failures.
+</ResponseField>
+
+<Note>
+  Exceptions and null API responses are delivered via `onError`, not via the `error` key in `onSuccess`. See [error handling](/usage/error-handling) for the full list of error codes: `VERIFY_ERROR`, `VERIFICATION_FAILED`, and `INVALID_ARGUMENT`.
+</Note>

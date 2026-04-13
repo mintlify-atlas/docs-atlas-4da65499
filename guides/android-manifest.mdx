@@ -1,0 +1,70 @@
+---
+title: "Configure AndroidManifest.xml for ApklisLicenseValidator"
+description: "Required AndroidManifest.xml entries to enable account access, Apklis visibility, and compatibility with Android 16 when using ApklisLicenseValidator."
+---
+
+ApklisLicenseValidator reads account credentials (username, device ID, and access token) from the Apklis `ContentProvider`. On Android 11 and later, the system restricts which packages an app can see by default, so without an explicit visibility declaration your app may not be able to reach the Apklis provider at all — causing silent failures and 403 errors. This page covers every manifest entry you need to add to your app.
+
+## Required permissions
+
+The library's own manifest already declares `GET_ACCOUNTS` and the other account-related permissions, so Android merges them into your app automatically. You do not need to copy them manually. If you are adding them explicitly for any reason, the account read permission looks like this:
+
+```xml AndroidManifest.xml
+<uses-permission android:name="android.permission.GET_ACCOUNTS" />
+```
+
+## Package visibility (Android 11+)
+
+On Android 11 (API 30) and later, apps must declare which packages they intend to interact with. Add a `<queries>` block at the top level inside `<manifest>` (not inside `<application>`) to declare that your app needs to see the Apklis package:
+
+```xml AndroidManifest.xml
+<queries>
+    <package android:name="cu.uci.android.apklis" />
+</queries>
+```
+
+This block grants your app visibility into the Apklis package so the `ContentProvider` query in `ApklisDataGetter` can succeed.
+
+<Warning>
+Without the `<queries>` block on Android 11 or later, `ApklisDataGetter` may silently fail to obtain account credentials. The `ContentProvider` query returns `null` instead of throwing an exception, which causes all API calls to fail with 403 errors. Adding this block is the most common fix for unexplained 403s on modern devices.
+</Warning>
+
+<Note>
+These entries go in **your app's** `AndroidManifest.xml` (for example `app/src/main/AndroidManifest.xml`), not in the library's manifest. Place them at the top level inside `<manifest>`, before or after the `<application>` element.
+</Note>
+
+## Android 16 fix
+
+On Android 16, the package-name-based `<queries>` block above may be insufficient. Use an intent-based declaration instead, which is the approach tested successfully on a Google Pixel 8 and a Samsung S24:
+
+```xml AndroidManifest.xml
+<queries>
+    <intent>
+        <action android:name="android.accounts.AccountAuthenticator" />
+    </intent>
+    <intent>
+        <action android:name="android.intent.action.VIEW" />
+        <data android:scheme="apklis" />
+    </intent>
+</queries>
+```
+
+This tells Android that your app needs to interact with any app that handles account authentication or the `apklis://` URI scheme, which covers the Apklis authenticator and deep-link handler.
+
+## Checking availability at runtime
+
+After adding the manifest entries, you can verify at runtime that the Apklis `ContentProvider` is reachable using `ApklisDataGetter.isApklisDataAvailable`:
+
+```kotlin MainActivity.kt
+import cu.uci.android.apklis_license_validator.ApklisDataGetter
+
+val apklisAvailable = ApklisDataGetter.isApklisDataAvailable(context)
+
+if (!apklisAvailable) {
+    // Apklis is not installed, the user is not signed in,
+    // or the provider is not visible due to a missing <queries> entry.
+    return
+}
+```
+
+The method queries `content://cu.uci.android.apklis.ApklisLicenseProvider/account_data` with a minimal projection. It returns `true` only if the cursor comes back non-null, which means the provider is installed and accessible. If it returns `false` after you have added the `<queries>` block, confirm that the Apklis app is installed and the user is signed in.
